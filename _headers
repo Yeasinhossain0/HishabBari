@@ -1,0 +1,9 @@
+/service-worker.js
+  Cache-Control: max-age=0, no-cache, no-store, must-revalidate
+
+/manifest.webmanifest
+  Content-Type: application/manifest+json; charset=utf-8
+  Cache-Control: max-age=0, no-cache, no-store, must-revalidate
+
+/sms-config.js
+  Cache-Control: max-age=0, no-cache, no-store, must-revalidate

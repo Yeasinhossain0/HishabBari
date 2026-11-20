@@ -1,0 +1,4 @@
+{
+  "functions": [{"source": "functions", "codebase": "default"}],
+  "hosting": {"public": ".", "ignore": ["firebase.json", "**/.*", "**/node_modules/**", "functions/**", "README_BN.txt", "CHANGELOG_*.txt", "SMS_BACKEND_SETUP_STATUS_BN.txt", "SMS_BACKEND_GUIDE_BN.txt"]}
+}

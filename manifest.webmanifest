@@ -1,0 +1,15 @@
+{
+  "name": "HisabBari - হিসাববাড়ি",
+  "short_name": "HisabBari",
+  "description": "Offline-first room, rent, meter and payment manager",
+  "lang": "bn-BD",
+  "start_url": "./index.html",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait-primary",
+  "background_color": "#f4f6fa",
+  "theme_color": "#111c2f",
+  "icons": [
+    {"src":"./icon.svg","sizes":"any","type":"image/svg+xml","purpose":"any maskable"}
+  ]
+}

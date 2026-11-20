@@ -1,0 +1,16 @@
+.env
+.env.*
+!.env.example
+
+*.pem
+*.key
+*service-account*.json
+firebase-adminsdk*.json
+
+node_modules/
+.netlify/
+.firebase/
+
+*.log
+.DS_Store
+Thumbs.db
