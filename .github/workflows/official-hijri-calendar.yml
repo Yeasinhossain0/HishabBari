@@ -1,3 +1,4 @@
+
 name: Official Bangladesh Hijri Calendar Check
 
 on:
@@ -19,20 +20,26 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
           python-version: "3.12"
           cache: "pip"
           cache-dependency-path: requirements-hijri.txt
-      - name: Install OCR engine
+
+      - name: Install OCR engine and update CA certificates
         run: |
           sudo apt-get update
-          sudo apt-get install -y tesseract-ocr tesseract-ocr-ben
+          sudo apt-get install -y ca-certificates tesseract-ocr tesseract-ocr-ben
+          sudo update-ca-certificates
+
       - name: Install checker dependencies
         run: python -m pip install -r requirements-hijri.txt
+
       - name: Check official Islamic Foundation notices
         run: python scripts/hijri_official_checker.py
+
       - name: Commit verified calendar updates only
         run: |
           if ! git diff --quiet -- hijri-calendar.json; then
@@ -44,6 +51,7 @@ jobs:
           else
             echo "No verified calendar update."
           fi
+
       - name: Upload checker report
         if: always()
         uses: actions/upload-artifact@v4
