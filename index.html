@@ -7067,10 +7067,10 @@
       function renderHeader() { const ym = currentYMValue(); $('headerMonth').textContent = monthLabel(ym); }
       function renderCalendarReminder() { const rem = $('monthReminder'); if (!rem) return; const ym = currentYMValue(), signal = hbClosingSignal(ym), now = hbDhakaNow(); rem.classList.remove('hide', 'red', 'green', 'amber'); rem.classList.add(signal.tone); const title = $('monthReminderTitle'), txt = $('monthReminderText'); if (title) title.textContent = signal.title; if (txt) txt.textContent = 'আজ ' + now.date + '। ' + signal.text; } function renderAll() { window.HisabBariBridge?.smsStaleCheck?.(); const ym = currentYMValue(); ensureMonth(ym); renderCalendarReminder(); $('unitRate').value = state.months[ym].rate ?? 10; $('meterMonthPill').textContent = monthLabel(ym); renderHeader(); renderHome(); renderMeter(); renderRooms(); renderAccounts(); renderSettings(); try { window.hbV713Refresh?.() } catch (e) { console.warn('V7.1.13 dashboard refresh failed', e) } }
       function renderMonthlyHero(ym = currentYMValue(), t = monthTotals(ym)) { const signal = hbClosingSignal(ym), cycle = $('accountingCycleStatus'), previousGate = hbPreviousMonthGate(ym), blocked = !previousGate.ok, dhaka = hbDhakaNow(), R = dhaka.ym, P = prevYM(R); const activeCount = state.rooms.filter(r => r.active).length, readPct = activeCount ? Math.round(t.complete / activeCount * 100) : 100, collectionPct = t.due > 0 ? Math.min(100, Math.round(t.paid / t.due * 100)) : (t.paid > 0 ? 100 : 0); const panel = $('homeClosingPanel'); panel.dataset.phase = blocked ? 'blocked' : signal.phase; panel.dataset.tone = blocked ? 'amber' : signal.tone; $('monthlyHeroReadingRing').style.setProperty('--progress', readPct); $('monthlyHeroCollectionRing').style.setProperty('--progress', collectionPct); $('monthlyHeroTitle').textContent = (ym === R) ? (monthLabel(R) + ' মাস চলছে') : (monthLabel(ym) + (signal.phase === 'closed' ? ' মাস বন্ধ' : ' মাস চলছে')); const gateNote = $('hbPreviousMonthGateNote'); if (ym === R) { if (previousGate.ok) { $('monthlyHeroBadge').textContent = '● হিসাব চলছে'; $('monthlyHeroBadge').className = 'monthly-status'; $('monthlyHeroSub').textContent = signal.text; if (gateNote) gateNote.classList.add('hide'); } else { $('monthlyHeroBadge').textContent = '● এন্ট্রি বন্ধ'; $('monthlyHeroBadge').className = 'monthly-status is-blocked'; $('monthlyHeroSub').textContent = monthLabel(P) + ' বন্ধ না করা পর্যন্ত ' + monthLabel(R) + '-এ নতুন এন্ট্রি বন্ধ থাকবে।'; if (gateNote) { gateNote.innerHTML = `<span>${esc(monthLabel(P))} বন্ধ না করা পর্যন্ত ${esc(monthLabel(R))}-এ নতুন এন্ট্রি বন্ধ থাকবে।</span><button type="button" class="secondary small" id="hbJumpClosePBtn">${esc(monthLabel(P))} বন্ধ করুন →</button>`; gateNote.classList.remove('hide'); const jb = $('hbJumpClosePBtn'); if (jb) jb.onclick = () => { userManuallyPickedMonth = true; $('monthSelect').value = P; if ($('chargeMonth')) $('chargeMonth').value = P; ensureMonth(P); state.settings.selectedMonth = P; renderAll(); $('homeClosingPanel')?.scrollIntoView({ behavior: 'smooth', block: 'start' }) }; } } } else { if (gateNote) gateNote.classList.add('hide'); $('monthlyHeroBadge').className = 'monthly-status' + (blocked ? ' is-blocked' : ''); $('monthlyHeroBadge').textContent = blocked ? '● এন্ট্রি বন্ধ' : signal.phase === 'closed' ? '● Closed' : signal.phase === 'closing' ? '● Closing সময়' : '● হিসাব চলছে'; $('monthlyHeroSub').textContent = blocked ? 'আগের মাস বন্ধ না হওয়া পর্যন্ত নতুন মাসে Financial Entry বন্ধ থাকবে' : signal.text; } $('monthlyHeroReadings').textContent = bn(t.complete) + ' / ' + bn(activeCount); $('monthlyHeroPending').textContent = bn(Math.max(0, activeCount - t.complete)) + 'টি রিডিং বাকি'; $('monthlyHeroCollection').textContent = bn(collectionPct) + '%'; $('monthlyHeroCollectionNote').textContent = money(t.paid) + ' আদায় · ' + money(t.due) + ' আদায়যোগ্য'; $('monthlyHeroProgress').style.width = readPct + '%'; $('monthlyHeroProgressLabel').textContent = 'মিটার রিডিং অগ্রগতি'; $('monthlyHeroProgressPct').textContent = bn(readPct) + '%'; const closePanel = $('homeClosingPanel'); closePanel.classList.toggle('is-closed', signal.phase === 'closed'); closePanel.classList.toggle('is-warning', blocked || signal.phase === 'closing' || signal.phase === 'open'); $('homeClosingTitle').textContent = blocked ? monthLabel(previousGate.previous) + ' মাস এখনো বন্ধ হয়নি' : signal.phase === 'closed' ? monthLabel(ym) + ' মাসের হিসাব সুরক্ষিত' : signal.phase === 'closing' ? 'মাস বন্ধের প্রস্তুতি' : signal.phase === 'regular' ? 'মাসের অগ্রগতি' : 'মাস শেষের প্রস্তুতি'; $('homeClosingDescription').textContent = signal.phase === 'closed' ? 'মাসের হিসাব সফলভাবে বন্ধ হয়েছে। পুরোনো হিসাব দেখতে পারবেন; পরিবর্তনের জন্য Reopen প্রয়োজন।' : signal.phase === 'closing' ? 'মাস বন্ধ করার আগে নিচের প্রতিটি ধাপ যাচাই করুন। সব শর্ত পূরণ না হলে Closing হবে না।' : (signal.phase === 'regular' || signal.phase === 'prep') && !blocked ? 'নিয়মিত মাসিক অগ্রগতি দেখুন—মিটার রিডিং, টাকা আদায় ও বকেয়া হালনাগাদ রাখুন।' : 'Closing-এর সময় এলে এই জায়গা থেকেই সব যাচাই ও মাস বন্ধ করতে পারবেন।'; const routinePhase = !blocked && (signal.phase === 'regular' || signal.phase === 'prep'); closePanel.style.display = (blocked || signal.phase === 'closed' || signal.phase === 'closing' || signal.phase === 'open' || routinePhase) ? 'block' : 'none'; const routineStats = $('homeRoutineStats'); routineStats.style.display = routinePhase ? 'grid' : 'none'; if (routinePhase) { const parts = ym.split('-').map(Number), daysInMonth = new Date(parts[0], parts[1], 0).getDate(); $('routineCurrentDay').textContent = bn(dhaka.day) + ' / ' + bn(daysInMonth); $('routineDaysRemaining').textContent = bn(Math.max(0, daysInMonth - dhaka.day)) + ' দিন'; $('routineReadingProgress').textContent = bn(t.complete) + ' / ' + bn(activeCount) + ' (' + bn(readPct) + '%)'; $('routineCollectionProgress').textContent = bn(collectionPct) + '% · ' + money(t.paid) + ' / ' + money(t.due); $('routinePendingReadings').textContent = bn(Math.max(0, activeCount - t.complete)) + 'টি'; $('routineOutstandingDues').textContent = money(t.arrears); } $('closeMonthBtn').style.display = blocked || routinePhase ? 'none' : ''; $('reopenMonthBtn').style.display = blocked || routinePhase ? 'none' : ''; const isClosed = signal.phase === 'closed'; $('closeMonthBtn').style.display = blocked || routinePhase || isClosed ? 'none' : ''; $('reopenMonthBtn').style.display = blocked || routinePhase || !isClosed ? 'none' : ''; const reopenNote = $('reopenWindowNote'); if (reopenNote) { if (isClosed && !blocked && !routinePhase) { const can = hbCanReopenMonth(ym); $('reopenMonthBtn').disabled = !can.allowed; $('reopenMonthBtn').title = can.allowed ? '' : can.reason; reopenNote.textContent = can.reason; reopenNote.className = 'reopen-window-note ' + (can.allowed ? 'good' : 'warn'); reopenNote.classList.remove('hide'); } else { reopenNote.classList.add('hide'); } } $('closingChecklist').style.display = blocked || routinePhase ? 'none' : ''; $('closingStatus').style.display = routinePhase ? 'none' : ''; cycle.className = 'alert ' + signal.tone + ' monthly-cycle'; $('cycleIcon').textContent = signal.phase === 'closed' ? '✅' : signal.phase === 'closing' ? '🔴' : '🟢'; $('cycleTitle').textContent = signal.title; $('cycleText').textContent = signal.text; }
-      // Official Bangladesh Hijri calendar data is loaded from the local verified cache/file.
-      // No calculated Islamic calendar is used as a substitute when official data is unavailable.
+      // Bangladesh Hijri date data is loaded from the local source-validated cache/file.
+      // No calculated Islamic calendar is used as a substitute when source data is unavailable.
       let hbOfficialHijriCalendar = null;
-      const HB_HIJRI_CACHE_KEY = 'hb_official_hijri_calendar_v1';
+      const HB_HIJRI_CACHE_KEY = 'hb_bangladesh_hijri_source_cache_v2';
       function hbLoadOfficialHijriCalendar() {
         let cached = null;
         try { cached = JSON.parse(localStorage.getItem(HB_HIJRI_CACHE_KEY) || 'null'); } catch (e) { }
@@ -7100,7 +7100,7 @@
       }
       function hbOfficialHijriForDate(date) {
         const entries = (hbOfficialHijriCalendar?.verifiedMonths || [])
-          .filter(x => x && x.status === 'verified' && /^\d{4}-\d{2}-\d{2}$/.test(String(x.gregorianStartDate || '')))
+          .filter(x => x && ['verified', 'source_validated'].includes(x.status) && /^\d{4}-\d{2}-\d{2}$/.test(String(x.gregorianStartDate || '')))
           .sort((a,b) => String(a.gregorianStartDate).localeCompare(String(b.gregorianStartDate)));
         const target = date.toISOString().slice(0,10);
         let selected = null;
@@ -7115,8 +7115,8 @@
         return { ...selected, day: days + 1 };
       }
 
-      // Chattogram, Bangladesh: local sunset marks the start of the next Hijri day.
-      // Coordinates are fixed to the building city supplied by the owner; no location tracking or API is used.
+      // The selected source provides a civil Hijri date that rolls over at midnight Asia/Dhaka.
+      // Legacy sunset helper retained without use by the selected midnight-based source.
       function hbChattogramSunsetUtc(year, month, day) {
         const latitude = 22.3569, longitude = 91.7832;
         const date = new Date(Date.UTC(year, month - 1, day));
@@ -7142,12 +7142,15 @@
         return Date.UTC(year, month - 1, day) + utcHours * 3600000;
       }
       function hbHijriEffectiveDate(now, zone) {
+        // Bangladesh's third-party page supplies a civil date, but HisabBari
+        // advances the displayed Islamic date after local Chattogram Maghrib.
         const parts = new Intl.DateTimeFormat('en-CA', { timeZone: zone, year: 'numeric', month: '2-digit', day: '2-digit' }).formatToParts(now);
         const get = type => Number(parts.find(part => part.type === type)?.value || 0);
         const year = get('year'), month = get('month'), day = get('day');
-        const sunset = hbChattogramSunsetUtc(year, month, day);
-        const localDateHasPassedSunset = Number.isFinite(sunset) && now.getTime() >= sunset;
-        return new Date(Date.UTC(year, month - 1, day + (localDateHasPassedSunset ? 1 : 0)));
+        const sunsetUtc = hbChattogramSunsetUtc(year, month, day);
+        const effective = new Date(Date.UTC(year, month - 1, day));
+        if (Number.isFinite(sunsetUtc) && now.getTime() >= sunsetUtc) effective.setUTCDate(effective.getUTCDate() + 1);
+        return effective;
       }
       function hbUpdateHomeClock() {
         const now = new Date(), zone = 'Asia/Dhaka';
@@ -7164,17 +7167,17 @@
         if (hijriDate) {
           try {
             const effectiveDate = hbHijriEffectiveDate(now, zone);
-            const official = hbOfficialHijriForDate(effectiveDate);
-            if (!official) {
-              hijriDate.textContent = 'সরকারি তারিখ যাচাই চলছে';
-              hijriDate.title = 'সরকারি চাঁদ দেখা কমিটির যাচাইকৃত তারিখ পাওয়া গেলে এখানে দেখানো হবে';
+            const sourceDate = hbOfficialHijriForDate(effectiveDate);
+            if (!sourceDate) {
+              hijriDate.textContent = 'হিজরি তারিখ পাওয়া যাচ্ছে না';
+              hijriDate.title = 'বাংলাদেশের নির্বাচিত ওয়েবসাইটের হিজরি তারিখ পাওয়া গেলে এখানে দেখানো হবে।';
             } else {
-              const dayText = new Intl.NumberFormat('bn-BD').format(official.day);
-              const yearText = new Intl.NumberFormat('bn-BD').format(Number(official.hijriYear));
-              hijriDate.innerHTML = '<span class="hb-hijri-day-month">' + esc(dayText + ' ' + official.monthNameBn) + '</span><span class="hb-hijri-year">' + esc(yearText + ' হিজরি') + '</span>';
+              const dayText = new Intl.NumberFormat('bn-BD').format(sourceDate.day);
+              const yearText = new Intl.NumberFormat('bn-BD').format(Number(sourceDate.hijriYear));
+              hijriDate.innerHTML = '<span class="hb-hijri-day-month">' + esc(dayText + ' ' + sourceDate.monthNameBn) + '</span><span class="hb-hijri-year">' + esc(yearText + ' হিজরি') + '</span>';
               hijriDate.setAttribute('lang', 'bn');
               hijriDate.setAttribute('dir', 'ltr');
-              hijriDate.title = 'জাতীয় চাঁদ দেখা কমিটির যাচাইকৃত সিদ্ধান্ত; চট্টগ্রামের স্থানীয় মাগরিবের পর পরবর্তী হিজরি তারিখ দেখানো হয়';
+              hijriDate.title = 'সূত্র: The Islamic Information-এর বাংলাদেশ পৃষ্ঠা (তৃতীয় পক্ষ; সরকারি প্রকাশনা নয়)। চট্টগ্রামের স্থানীয় মাগরিবের পর হিজরি তারিখ পরিবর্তিত হয়।';
             }
           } catch (e) { hijriDate.textContent = ''; }
         }
