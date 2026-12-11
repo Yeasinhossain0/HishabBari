@@ -27,3 +27,8 @@
   for = "/sms-config.js"
   [headers.values]
     Cache-Control = "max-age=0, no-cache, no-store, must-revalidate"
+
+[[headers]]
+  for = "/weather-config.js"
+  [headers.values]
+    Cache-Control = "max-age=0, no-cache, no-store, must-revalidate"
