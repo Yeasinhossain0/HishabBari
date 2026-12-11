@@ -1,311 +1,297 @@
 #!/usr/bin/env python3
-"""Fail-closed checker for official Bangladesh Hijri month-start notices.
+"""Fetch today's Bangladesh Hijri date from The Islamic Information.
 
-The checker only accepts PDFs discovered through the Islamic Foundation's own
-website and hosted in its official Ministry object-storage bucket. Ambiguous
-extraction never changes the verified calendar.
+Fail-closed behavior:
+- Only the exact Bangladesh Hijri-date page is accepted.
+- The page's Gregorian date must equal today's Asia/Dhaka date.
+- The Hijri date must be explicitly present and valid.
+- A current Hijri day is converted to its month-start Gregorian date because
+  HisabBari's existing UI consumes verified month-start entries.
+- hijri-calendar.json is atomically replaced only after all checks pass.
+- No calculated calendar fallback is used.
 """
 from __future__ import annotations
 
 import hashlib
 import json
-import os
 import re
 import sys
-from datetime import datetime, date
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
-from urllib.parse import urljoin, urlparse
+from urllib.parse import urlparse
+from zoneinfo import ZoneInfo
 
 import requests
 from bs4 import BeautifulSoup
-import fitz
 
 ROOT = Path(__file__).resolve().parents[1]
 DATA_FILE = ROOT / "hijri-calendar.json"
 REPORT_FILE = ROOT / "hijri-check-report.json"
-OFFICIAL_HOME = "https://islamicfoundation.gov.bd/"
-OFFICIAL_HOST = "islamicfoundation.gov.bd"
-OBJECT_HOST = "objectstorage.ap-dcc-gazipur-1.oraclecloud15.com"
-OBJECT_PREFIX = "/n/axvjbnqprylg/b/V2Ministry/o/office-islamicfoundation/"
-MAX_PAGES = 24
-MAX_PDFS = 15
-MAX_PDF_BYTES = 10 * 1024 * 1024
-TIMEOUT = (10, 25)
+SOURCE_URL = "https://theislamicinformation.com/islamic-date-today/bangladesh/"
+SOURCE_HOST = "theislamicinformation.com"
+TIMEZONE = ZoneInfo("Asia/Dhaka")
+TIMEOUT = (10, 30)
+MAX_HTML_BYTES = 5 * 1024 * 1024
 
-BN_DIGITS = str.maketrans("০১২৩৪৫৬৭৮৯", "0123456789")
-MONTHS = {
-    "জানুয়ারি": 1, "জানুয়ারি": 1, "ফেব্রুয়ারি": 2, "ফেব্রুয়ারি": 2,
-    "মার্চ": 3, "এপ্রিল": 4, "মে": 5, "জুন": 6, "জুলাই": 7,
-    "আগস্ট": 8, "অগাস্ট": 8, "সেপ্টেম্বর": 9, "অক্টোবর": 10,
-    "নভেম্বর": 11, "ডিসেম্বর": 12,
-    "january": 1, "february": 2, "march": 3, "april": 4, "may": 5,
-    "june": 6, "july": 7, "august": 8, "september": 9,
-    "october": 10, "november": 11, "december": 12,
-}
-HIJRI_MONTHS = [
-    (1, ("মুহাররম", "মহররম", "মুহররম", "muharram")),
-    (2, ("সফর", "safar")),
-    (3, ("রবিউল আউয়াল", "রবিউল আওয়াল", "রবিউল আউয়াল", "রবিউল আউয়াল", "rabiul awal", "rabi al-awwal")),
-    (4, ("রবিউস সানি", "রবিউস সানী", "রবিউল আখির", "rabius sani", "rabi al-thani")),
-    (5, ("জমাদিউল আউয়াল", "জমাদিউল আউয়াল", "জমাদিউল উলা", "jumada al-awwal")),
-    (6, ("জমাদিউস সানি", "জমাদিউস সানী", "জমাদিউল আখির", "jumada al-thani", "jamada al-akhirah")),
-    (7, ("রজব", "রজব মাস", "rajab")),
-    (8, ("শাবান", "শা'বান", "শাবান মাস", "shaban", "sha'ban")),
-    (9, ("রমজান", "রমضان", "রমযান", "ramadan", "ramzan")),
-    (10, ("শাওয়াল", "শাওয়াল", "shawwal", "shawal")),
-    (11, ("জিলকদ", "জিলক্বদ", "জিলকদ মাস", "dhul qidah", "zilqad")),
-    (12, ("জিলহজ", "জিলহজ্জ", "জিলহজ মাস", "dhul hijjah", "zilhajj")),
-]
-BN_MONTH_NAME = {
-    1:"মুহাররম",2:"সফর",3:"রবিউল আউয়াল",4:"রবিউস সানি",
-    5:"জমাদিউল আউয়াল",6:"জমাদিউস সানি",7:"রজব",8:"শাবান",
-    9:"রমজান",10:"শাওয়াল",11:"জিলকদ",12:"জিলহজ"
-}
-
-def norm_digits(value: str) -> str:
-    return value.translate(BN_DIGITS)
-
-def allowed_pdf(url: str) -> bool:
-    p = urlparse(url)
-    return (p.scheme == "https" and (
-        (p.hostname == OBJECT_HOST and p.path.startswith(OBJECT_PREFIX)) or
-        (p.hostname in {OFFICIAL_HOST, "www." + OFFICIAL_HOST} and p.path.lower().endswith(".pdf"))
-    ))
-
-def get(session: requests.Session, url: str):
-    try:
-        r = session.get(url, timeout=TIMEOUT, headers={"User-Agent":"HisabBari-HijriChecker/1.0"})
-        r.raise_for_status()
-        return r
-    except requests.RequestException as exc:
-        print(f"[WARN] Could not fetch {url}: {exc}")
-        return None
-
-def discover_pdfs(session: requests.Session):
-    queue = [OFFICIAL_HOME, urljoin(OFFICIAL_HOME, "sitemap.xml")]
-    seen_pages, pdfs = set(), []
-    while queue and len(seen_pages) < MAX_PAGES and len(pdfs) < MAX_PDFS:
-        url = queue.pop(0)
-        if url in seen_pages:
-            continue
-        seen_pages.add(url)
-        response = get(session, url)
-        if not response:
-            continue
-        content_type = response.headers.get("Content-Type", "").lower()
-        if "xml" in content_type or url.endswith("sitemap.xml"):
-            soup = BeautifulSoup(response.text, "html.parser")
-            for loc in soup.find_all("loc"):
-                target = (loc.get_text(strip=True) or "").strip()
-                if not target:
-                    continue
-                if allowed_pdf(target):
-                    pdfs.append(target)
-                elif urlparse(target).hostname in {OFFICIAL_HOST, "www." + OFFICIAL_HOST} and target not in seen_pages and len(queue) < MAX_PAGES:
-                    queue.append(target)
-            continue
-        soup = BeautifulSoup(response.text, "html.parser")
-        for a in soup.find_all("a", href=True):
-            target = urljoin(response.url, a["href"].strip())
-            if allowed_pdf(target):
-                if target not in pdfs:
-                    pdfs.append(target)
-            elif urlparse(target).hostname in {OFFICIAL_HOST, "www." + OFFICIAL_HOST} and target not in seen_pages and len(queue) < MAX_PAGES:
-                # Crawl only pages whose labels/path suggest notices, publications or news.
-                label = (a.get_text(" ", strip=True) + " " + target).lower()
-                if any(k in label for k in ("notice","news","press","publication","প্রেস","বিজ্ঞপ্তি","চাঁদ","moon","সিদ্ধান্ত")):
-                    queue.append(target)
-    return pdfs[:MAX_PDFS]
-
-def extract_pdf_text(pdf_bytes: bytes):
-    doc = fitz.open(stream=pdf_bytes, filetype="pdf")
-    text = "\n".join(page.get_text("text") for page in doc)
-    # OCR is a fallback only when text extraction yields no useful Bengali/English words.
-    if not re.search(r"[\u0980-\u09FF]{3,}", text):
-        try:
-            import pytesseract
-            from PIL import Image
-            from io import BytesIO
-            pages = []
-            for page in doc:
-                pix = page.get_pixmap(matrix=fitz.Matrix(2.2, 2.2), alpha=False)
-                image = Image.open(BytesIO(pix.tobytes("png")))
-                pages.append(pytesseract.image_to_string(image, lang="ben+eng"))
-            text = "\n".join(pages)
-        except Exception as exc:
-            print(f"[WARN] OCR unavailable/failed: {exc}")
-    return text
-
-def hijri_month_from_text(text: str):
-    lower = text.lower()
-    hits = []
-    for number, names in HIJRI_MONTHS:
-        for name in names:
-            if name.lower() in lower:
-                hits.append((number, name))
-                break
-    # A decision notice should name exactly one Hijri month as the month being started.
-    return hits
-
-def parse_decision(text: str, source_url: str, content_hash: str):
-    normalized = norm_digits(text)
-    # Restrict acceptance to a decision notice, not a meeting announcement or astronomical forecast.
-    if not re.search(r"জাতীয়?\s*চাঁদ\s*দেখা\s*কমিটি|জাতীয়\s*চাঁদ\s*দেখা\s*কমিটি", normalized):
-        return None
-    if not re.search(r"সভা(?:য়|য়|র)?\s*সিদ্ধান্ত|সিদ্ধান্ত", normalized):
-        return None
-    if not re.search(r"মাস\s*গণনা\s*শুরু", normalized):
-        return None
-
-    hijri_year_match = re.search(r"(\d{4})\s*হিজরি", normalized)
-    if not hijri_year_match:
-        return None
-    hijri_year = int(hijri_year_match.group(1))
-    if not 1300 <= hijri_year <= 1600:
-        return None
-
-    greg_month_pattern = "|".join(sorted((re.escape(k) for k in MONTHS), key=len, reverse=True))
-    hijri_name_to_number = {name.lower(): number for number, names in HIJRI_MONTHS for name in names if not name.endswith(" মাস")}
-    hijri_month_pattern = "|".join(sorted((re.escape(name) for _, names in HIJRI_MONTHS for name in names if not name.endswith(" মাস")), key=len, reverse=True))
-    start_match = re.search(
-        rf"(?:আগামী|পরবর্তী)?\s*(\d{{1,2}})\s*({greg_month_pattern})"
-        rf"(?:\s+\S+){{0,3}}\s+থেকে\s+(?:পবিত্র\s*)?({hijri_month_pattern})\s*মাস\s*গণনা\s*শুরু",
-        normalized, re.IGNORECASE
+GREGORIAN_MONTHS = {
+    name.lower(): number for number, name in enumerate(
+        ("January", "February", "March", "April", "May", "June", "July",
+         "August", "September", "October", "November", "December"), 1
     )
-    if not start_match:
-        return None
-    day = int(start_match.group(1))
-    greg_month = MONTHS.get(start_match.group(2).lower(), MONTHS.get(start_match.group(2)))
-    hijri_month_key = start_match.group(3).lower()
-    month_number = hijri_name_to_number.get(hijri_month_key)
-    if month_number is None:
-        return None
-    if not greg_month or not 1 <= day <= 31:
-        return None
+}
+WEEKDAYS = {name.lower() for name in
+            ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")}
+HIJRI_MONTHS = {
+    "muharram": (1, "মুহাররম"),
+    "safar": (2, "সফর"),
+    "rabi al-awwal": (3, "রবিউল আউয়াল"),
+    "rabi al-thani": (4, "রবিউস সানি"),
+    "jumada al-awwal": (5, "জমাদিউল আউয়াল"),
+    "jumada al-thani": (6, "জমাদিউস সানি"),
+    "rajab": (7, "রজব"),
+    "shaban": (8, "শাবান"),
+    "sha'ban": (8, "শাবান"),
+    "ramadan": (9, "রমজান"),
+    "ramzan": (9, "রমজান"),
+    "shawwal": (10, "শাওয়াল"),
+    "shawal": (10, "শাওয়াল"),
+    "dhul qidah": (11, "জিলকদ"),
+    "dhu al-qi'dah": (11, "জিলকদ"),
+    "dhul hijjah": (12, "জিলহজ"),
+    "dhu al-hijjah": (12, "জিলহজ"),
+}
 
-    # Choose a four-digit Gregorian year near the matched start-date phrase.
-    window_start = max(0, start_match.start()-180)
-    window = normalized[window_start:start_match.end()+180]
-    year_matches = list(re.finditer(r"\b(20\d{2})\b", window))
-    if not year_matches:
-        return None
-    greg_year = int(min(year_matches, key=lambda m: abs((window_start + m.start()) - start_match.start())).group(1))
-    try:
-        start_date = date(greg_year, greg_month, day).isoformat()
-    except ValueError:
-        return None
 
-    # Ensure the PDF is the Foundation's official signed/issued release.
-    if not re.search(r"ইসলামিক\s*ফাউন্ডেশন", normalized):
-        return None
-    if not re.search(r"স্বাক্ষর|জনসংযোগ\s*কর্মকর্তা|জনসংযোগ\s*শাখা", normalized):
-        return None
+def fetch_page(session: requests.Session) -> tuple[str, str]:
+    response = session.get(
+        SOURCE_URL,
+        headers={
+            "User-Agent": "Mozilla/5.0 (compatible; HisabBariHijriChecker/2.0)",
+            "Accept": "text/html,application/xhtml+xml",
+        },
+        timeout=TIMEOUT,
+    )
+    response.raise_for_status()
+    final = urlparse(response.url)
+    if final.scheme != "https" or final.hostname not in {SOURCE_HOST, "www." + SOURCE_HOST}:
+        raise ValueError(f"Unexpected redirect destination: {response.url}")
+    if "/islamic-date-today/bangladesh" not in final.path.rstrip("/"):
+        raise ValueError(f"Unexpected page path after redirect: {response.url}")
+    content_type = response.headers.get("Content-Type", "").lower()
+    if "html" not in content_type:
+        raise ValueError(f"Expected HTML response, received Content-Type={content_type!r}")
+    if len(response.content) > MAX_HTML_BYTES:
+        raise ValueError("Source HTML exceeded the maximum permitted size")
+    if not response.content:
+        raise ValueError("Source returned an empty response")
+    return response.text, response.url
 
+
+def parse_source_page(html: str, source_url: str, expected_date: date) -> dict:
+    """Parse the current date block only; never search future-event tables."""
+    parsed_url = urlparse(source_url)
+    if parsed_url.scheme != "https" or parsed_url.hostname not in {SOURCE_HOST, "www." + SOURCE_HOST}:
+        raise ValueError("Source must use HTTPS on the allow-listed host")
+    if parsed_url.path.rstrip("/") != "/islamic-date-today/bangladesh":
+        raise ValueError("Source is not the exact Bangladesh Hijri date page")
+
+    soup = BeautifulSoup(html, "html.parser")
+    title = soup.find(string=re.compile(r"Islamic Date Today in Bangladesh", re.I))
+    if title is None:
+        raise ValueError("Bangladesh Hijri page title was not found")
+
+    # Use a bounded text window after the page title, which contains the live
+    # date block before the later events table and FAQ content.
+    all_text = " ".join(soup.stripped_strings)
+    title_pos = all_text.lower().find("islamic date today in bangladesh")
+    if title_pos < 0:
+        raise ValueError("Could not locate the Bangladesh date section")
+    section = all_text[title_pos:title_pos + 1800]
+    if "live hijri date" not in section.lower():
+        raise ValueError("Expected live Hijri date section marker was not found")
+
+    gregorian_pattern = re.compile(
+        r"\b(Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday),\s*"
+        r"(January|February|March|April|May|June|July|August|September|October|November|December)\s+"
+        r"(\d{1,2}),\s*(20\d{2})\b", re.I
+    )
+    hijri_pattern = re.compile(
+        r"\b(\d{1,2})\s+(Muharram|Safar|Rabi al-Awwal|Rabi al-Thani|"
+        r"Jumada al-Awwal|Jumada al-Thani|Rajab|Sha['’]?ban|Shaban|Ramadan|Ramzan|"
+        r"Shawwal|Shawal|Dhul Qidah|Dhu al-Qi['’]?dah|Dhul Hijjah|Dhu al-Hijjah)\s+"
+        r"(13\d{2}|14\d{2}|15\d{2})\s+AH\b", re.I
+    )
+    greg = gregorian_pattern.search(section)
+    if not greg:
+        raise ValueError("Could not parse the page's current Gregorian date")
+    # The current Hijri date must appear before the page's next national-
+    # standard metadata block. This prevents matching future event-table dates.
+    current_date_block = section[greg.end():]
+    metadata_marker = current_date_block.lower().find("national moon sighting standard")
+    if metadata_marker >= 0:
+        current_date_block = current_date_block[:metadata_marker]
+    current_date_block = current_date_block[:500]
+    hijri = hijri_pattern.search(current_date_block)
+    if not hijri:
+        raise ValueError("Could not parse the page's current Hijri date")
+
+    weekday, greg_month_name, greg_day, greg_year = greg.groups()
+    gregorian_date = date(int(greg_year), GREGORIAN_MONTHS[greg_month_name.lower()], int(greg_day))
+    if gregorian_date.strftime("%A").lower() != weekday.lower():
+        raise ValueError("Gregorian weekday does not match the parsed date")
+    if gregorian_date != expected_date:
+        raise ValueError(
+            f"Source date {gregorian_date.isoformat()} does not match today's Asia/Dhaka date "
+            f"{expected_date.isoformat()}; refusing stale or future data"
+        )
+
+    hijri_day = int(hijri.group(1))
+    hijri_month_text = hijri.group(2).lower().replace("’", "'")
+    hijri_year = int(hijri.group(3))
+    month_info = HIJRI_MONTHS.get(hijri_month_text)
+    if not month_info:
+        raise ValueError(f"Unsupported Hijri month name: {hijri.group(2)}")
+    if not 1 <= hijri_day <= 30:
+        raise ValueError(f"Invalid Hijri day number: {hijri_day}")
+    if not 1300 <= hijri_year <= 1599:
+        raise ValueError(f"Hijri year outside accepted range: {hijri_year}")
+
+    month_number, month_name_bn = month_info
+    month_start = gregorian_date - timedelta(days=hijri_day - 1)
     return {
         "hijriYear": hijri_year,
         "monthNumber": month_number,
-        "monthNameBn": BN_MONTH_NAME[month_number],
-        "gregorianStartDate": start_date,
-        "sourceUrl": source_url,
-        "sourceSha256": content_hash,
-        "verifiedAt": datetime.utcnow().replace(microsecond=0).isoformat() + "Z",
-        "status": "verified",
-        "verificationMethod": "official_signed_notice_text_or_ocr"
+        "monthNameBn": month_name_bn,
+        "gregorianStartDate": month_start.isoformat(),
+        "sourceUrl": SOURCE_URL,
+        "sourceSha256": hashlib.sha256(html.encode("utf-8")).hexdigest(),
+        "verifiedAt": datetime.now(timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z"),
+        "status": "source_validated",
+        "verificationMethod": "third_party_bangladesh_live_hijri_page",
     }
 
-def adjacent_dates_are_valid(entries, candidate):
-    """If adjacent months exist, their starts must be 29 or 30 days apart."""
-    same_year = [e for e in entries if int(e.get("hijriYear", 0)) == candidate["hijriYear"]]
-    current = (candidate["hijriYear"], candidate["monthNumber"])
-    for e in same_year:
-        delta_month = int(e.get("monthNumber", 0)) - candidate["monthNumber"]
-        delta_days = (date.fromisoformat(e["gregorianStartDate"]) - date.fromisoformat(candidate["gregorianStartDate"])).days
-        if abs(delta_month) == 1 and not 29 <= abs(delta_days) <= 30:
+
+def validate_calendar(data: dict) -> None:
+    if data.get("schemaVersion") != 1:
+        raise ValueError("Unsupported hijri-calendar.json schemaVersion")
+    if not isinstance(data.get("verifiedMonths"), list):
+        raise ValueError("hijri-calendar.json verifiedMonths must be an array")
+    if not isinstance(data.get("decisionHistory"), list):
+        raise ValueError("hijri-calendar.json decisionHistory must be an array")
+
+
+def adjacent_dates_are_valid(entries: list[dict], candidate: dict) -> bool:
+    """Adjacent Hijri months, including year rollover, start 29 or 30 days apart."""
+    candidate_index = int(candidate["hijriYear"]) * 12 + int(candidate["monthNumber"])
+    candidate_start = date.fromisoformat(candidate["gregorianStartDate"])
+    seen = set()
+    for entry in entries:
+        try:
+            year = int(entry["hijriYear"])
+            month = int(entry["monthNumber"])
+            start = date.fromisoformat(entry["gregorianStartDate"])
+            if not 1300 <= year <= 1599 or not 1 <= month <= 12:
+                raise ValueError
+        except (KeyError, TypeError, ValueError):
+            raise ValueError("Existing verifiedMonths contains a malformed entry")
+        identity = (year, month)
+        if identity in seen:
+            raise ValueError("Existing verifiedMonths contains duplicate Hijri months")
+        seen.add(identity)
+        month_index = year * 12 + month
+        month_delta = candidate_index - month_index
+        day_delta = (candidate_start - start).days
+        if abs(month_delta) == 1 and not 29 <= abs(day_delta) <= 30:
             return False
     return True
 
-def main():
-    data = json.loads(DATA_FILE.read_text(encoding="utf-8"))
-    if data.get("schemaVersion") != 1 or not isinstance(data.get("verifiedMonths"), list):
-        raise SystemExit("Invalid hijri-calendar.json schema; refusing to modify it.")
 
-    session = requests.Session()
-    pdf_urls = discover_pdfs(session)
+def atomic_write_json(path: Path, value: dict) -> None:
+    temporary = path.with_suffix(path.suffix + ".tmp")
+    temporary.write_text(json.dumps(value, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    temporary.replace(path)
+
+
+def run() -> int:
     report = {
-        "checkedAt": datetime.utcnow().replace(microsecond=0).isoformat() + "Z",
-        "officialPagesVisited": "bounded crawler",
-        "pdfCandidates": len(pdf_urls),
-        "verifiedCandidates": [],
-        "manualReview": [],
-        "errors": []
+        "checkedAt": datetime.now(timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z"),
+        "sourceUrl": SOURCE_URL,
+        "sourceType": "third_party_website",
+        "status": "failed",
+        "candidate": None,
+        "errors": [],
     }
-    if not pdf_urls:
-        report["manualReview"].append({"reason": "No official Foundation PDF links were discovered. The site may have changed or blocked automated access; no calendar update was made."})
-    candidates = []
-    for url in pdf_urls:
-        response = get(session, url)
-        if not response:
-            continue
-        if len(response.content) > MAX_PDF_BYTES or not response.content.startswith(b"%PDF"):
-            continue
-        digest = hashlib.sha256(response.content).hexdigest()
-        try:
-            text = extract_pdf_text(response.content)
-            candidate = parse_decision(text, url, digest)
-            if candidate:
-                candidates.append(candidate)
-            elif re.search(r"চাঁদ\s*দেখা\s*কমিটি|moon\s*sighting", text, re.I):
-                report["manualReview"].append({"sourceUrl": url, "reason": "Official-looking notice found but month-start date could not be parsed unambiguously."})
-        except Exception as exc:
-            report["errors"].append({"sourceUrl": url, "error": str(exc)})
+    try:
+        data = json.loads(DATA_FILE.read_text(encoding="utf-8"))
+        validate_calendar(data)
+        session = requests.Session()
+        html, final_url = fetch_page(session)
+        today_bd = datetime.now(TIMEZONE).date()
+        candidate = parse_source_page(html, final_url, today_bd)
+        report["candidate"] = candidate
 
-    # If multiple distinct dates are found for the same Hijri month, fail closed.
-    by_key = {}
-    for candidate in candidates:
-        key = (candidate["hijriYear"], candidate["monthNumber"])
-        by_key.setdefault(key, set()).add(candidate["gregorianStartDate"])
-    conflicts = {key: sorted(values) for key, values in by_key.items() if len(values) > 1}
-    if conflicts:
-        report["manualReview"].append({"reason": "Conflicting official notice candidates; no update applied.", "conflicts": {f"{k[0]}-{k[1]}": v for k,v in conflicts.items()}})
-        candidates = [c for c in candidates if (c["hijriYear"],c["monthNumber"]) not in conflicts]
+        entries = data["verifiedMonths"]
+        if not adjacent_dates_are_valid(entries, candidate):
+            raise ValueError("New month start conflicts with an adjacent stored month (expected 29 or 30 days)")
 
-    changed = False
-    for candidate in candidates:
-        report["verifiedCandidates"].append(candidate)
-        if not adjacent_dates_are_valid(data["verifiedMonths"], candidate):
-            report["manualReview"].append({"sourceUrl": candidate["sourceUrl"], "reason": "Adjacent Hijri month starts are not 29/30 days apart; manual verification required."})
-            continue
-        existing = next((e for e in data["verifiedMonths"] if e.get("hijriYear") == candidate["hijriYear"] and e.get("monthNumber") == candidate["monthNumber"]), None)
-        if existing and existing.get("gregorianStartDate") == candidate["gregorianStartDate"] and existing.get("sourceSha256") == candidate["sourceSha256"]:
-            continue
-        event_type = ("correction" if existing.get("gregorianStartDate") != candidate["gregorianStartDate"] else "reconfirmed") if existing else "new_official_month"
-        data["decisionHistory"].append({
-            "event": event_type,
-            "hijriYear": candidate["hijriYear"],
-            "monthNumber": candidate["monthNumber"],
-            "oldGregorianStartDate": existing.get("gregorianStartDate") if existing else None,
-            "newGregorianStartDate": candidate["gregorianStartDate"],
-            "sourceUrl": candidate["sourceUrl"],
-            "sourceSha256": candidate["sourceSha256"],
-            "verifiedAt": candidate["verifiedAt"]
-        })
+        existing = next((e for e in entries if
+                         int(e.get("hijriYear", -1)) == candidate["hijriYear"] and
+                         int(e.get("monthNumber", -1)) == candidate["monthNumber"]), None)
+        changed = False
         if existing:
-            data["verifiedMonths"].remove(existing)
-        data["verifiedMonths"].append(candidate)
-        changed = True
+            if existing.get("gregorianStartDate") != candidate["gregorianStartDate"]:
+                data["decisionHistory"].append({
+                    "event": "source_correction",
+                    "hijriYear": candidate["hijriYear"],
+                    "monthNumber": candidate["monthNumber"],
+                    "oldGregorianStartDate": existing.get("gregorianStartDate"),
+                    "newGregorianStartDate": candidate["gregorianStartDate"],
+                    "sourceUrl": SOURCE_URL,
+                    "sourceSha256": candidate["sourceSha256"],
+                    "verifiedAt": candidate["verifiedAt"],
+                })
+                entries.remove(existing)
+                entries.append(candidate)
+                changed = True
+        else:
+            data["decisionHistory"].append({
+                "event": "new_month_from_third_party_source",
+                "hijriYear": candidate["hijriYear"],
+                "monthNumber": candidate["monthNumber"],
+                "oldGregorianStartDate": None,
+                "newGregorianStartDate": candidate["gregorianStartDate"],
+                "sourceUrl": SOURCE_URL,
+                "sourceSha256": candidate["sourceSha256"],
+                "verifiedAt": candidate["verifiedAt"],
+            })
+            entries.append(candidate)
+            changed = True
 
-    data["verifiedMonths"].sort(key=lambda e: (int(e["hijriYear"]), int(e["monthNumber"])))
-    if changed:
-        data["updatedAt"] = datetime.utcnow().replace(microsecond=0).isoformat() + "Z"
-        data["status"] = "verified_data_available"
-        DATA_FILE.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-    elif not data["verifiedMonths"]:
-        data["status"] = "awaiting_verified_official_notice"
+        if changed:
+            entries.sort(key=lambda e: (int(e["hijriYear"]), int(e["monthNumber"])))
+            data["updatedAt"] = candidate["verifiedAt"]
+            data["status"] = "third_party_source_data_available"
+            data["authority"] = "The Islamic Information Bangladesh page (third-party source; not an official government source)"
+            atomic_write_json(DATA_FILE, data)
+            report["status"] = "updated"
+        else:
+            report["status"] = "valid_no_change"
 
-    REPORT_FILE.write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    except Exception as exc:
+        report["errors"].append({"type": type(exc).__name__, "message": str(exc)})
+
+    try:
+        atomic_write_json(REPORT_FILE, report)
+    except Exception as report_exc:
+        print(f"ERROR: Could not write checker report: {report_exc}", file=sys.stderr)
+        return 1
+
     print(json.dumps(report, ensure_ascii=False, indent=2))
-    if report["errors"] or report["manualReview"]:
-        print("Checker completed with items requiring manual review; verified calendar was not changed for ambiguous candidates.")
+    if report["errors"]:
+        print("ERROR: Hijri source check failed; hijri-calendar.json was not updated.", file=sys.stderr)
+        return 1
+    return 0
+
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(run())
