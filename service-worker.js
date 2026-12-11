@@ -1,5 +1,5 @@
-const CACHE_NAME = 'hisabbari-shell-v7-1-20-sms-reliability-fix';
-const APP_SHELL = ['./index.html', './manifest.webmanifest', './icon.svg', './sms-config.js'];
+const CACHE_NAME = 'hisabbari-shell-v7-3-2-official-hijri-weather20';
+const APP_SHELL = ['./index.html', './manifest.webmanifest', './icon.svg', './sms-config.js', './weather-config.js', './hijri-calendar.json'];
 self.addEventListener('install', event => {
   event.waitUntil(caches.open(CACHE_NAME).then(cache => cache.addAll(APP_SHELL)).then(() => self.skipWaiting()));
 });
@@ -11,7 +11,14 @@ self.addEventListener('fetch', event => {
   if (req.method !== 'GET') return;
   const url = new URL(req.url);
   if (url.origin !== self.location.origin) return;
-  if (url.pathname.endsWith('/sms-config.js')) {
+  if (url.pathname.endsWith('/hijri-calendar.json')) {
+    event.respondWith(fetch(req, { cache: 'no-store' }).then(response => {
+      if (response.ok) caches.open(CACHE_NAME).then(cache => cache.put(req, response.clone()));
+      return response;
+    }).catch(() => caches.match(req)));
+    return;
+  }
+  if (url.pathname.endsWith('/sms-config.js') || url.pathname.endsWith('/weather-config.js')) {
     event.respondWith(fetch(req, { cache: 'no-store' }).then(response => {
       if (response.ok) caches.open(CACHE_NAME).then(cache => cache.put(req, response.clone()));
       return response;
