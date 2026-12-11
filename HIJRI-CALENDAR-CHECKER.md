@@ -1,21 +1,24 @@
-# Official Bangladesh Hijri Calendar Checker
+# Bangladesh Hijri Date Checker
 
-This project-owned checker is intentionally fail-closed. It accepts month-start dates only from a signed/issued Islamic Foundation Bangladesh / National Moon Sighting Committee decision notice discovered through the Foundation's own website and its official Ministry object-storage bucket.
+HisabBari obtains the current Bangladesh Hijri date from one third-party source:
 
-## What it does
-- Runs on GitHub Actions every six hours and on manual dispatch.
-- Crawls a bounded number of pages on `islamicfoundation.gov.bd`.
-- Follows only official Islamic Foundation PDF links (including the Ministry object-storage bucket path).
-- Extracts PDF text with PyMuPDF; uses Bengali + English Tesseract OCR only when normal text extraction is unusable.
-- Requires an official committee-decision notice and an unambiguous Hijri month, Hijri year, and Gregorian start date.
-- Keeps verified month starts and append-only decision/correction history in `hijri-calendar.json`.
-- Does not infer a date when the source changes, the PDF is ambiguous, OCR fails, or conflicting notices are found. Such cases appear in the workflow artifact `hijri-check-report`.
+- https://theislamicinformation.com/islamic-date-today/bangladesh/
+
+The website describes its date as calibrated to Bangladesh's national moon-sighting standard. This is the website's own claim, not independently verified by HisabBari. It is a third-party website, not an official government publication; HisabBari records it as a third-party source and does not claim independent official verification.
+
+## Workflow
+- GitHub Actions runs at 12:10 AM and 8:30 PM Bangladesh time (Asia/Dhaka), and can also be run manually.
+- The checker requests only the Bangladesh page, validates the response and parses the current Gregorian and Hijri date block.
+- The page Gregorian date must match the current Bangladesh date. Missing, stale, malformed, unsupported, or invalid values fail the run.
+- The parsed Hijri day is converted to the Gregorian start date of that Hijri month because HisabBari consumes month-start entries in `hijri-calendar.json`. The app uses the same midnight Asia/Dhaka date rollover as the source (not its former sunset-based rollover).
+- The existing JSON schema and `verifiedMonths` structure are preserved. New entries use `source_validated` to distinguish successful parsing of this third-party source from an official committee decision; legacy `verified` entries remain readable. No astronomical/Umm al-Qura fallback is used.
+- The JSON is written atomically only after all checks pass. A failed check leaves the previous calendar file untouched and causes the GitHub Actions job to fail. The checker report is written separately.
+- A report is uploaded as the `hijri-check-report` workflow artifact, including failure details.
 
 ## Deployment
-1. Commit the project files to the GitHub repository used to deploy this Netlify site.
-2. Enable GitHub Actions and allow workflows to write repository contents (the workflow declares `contents: write`; organization/repository policy must also permit it).
-3. If Netlify is connected to this repository, a verified JSON change will trigger the normal site deployment. No Firebase, Cloud Functions, or paid service is used.
-4. The browser reads `hijri-calendar.json` and stores the last successfully loaded verified copy in local storage. The service worker uses network-first with cache fallback for this JSON file.
+1. Commit the updated files to the GitHub repository connected to the HisabBari deployment.
+2. In repository Settings → Actions → General, ensure workflows are allowed to read and write repository contents.
+3. Run **Bangladesh Hijri Date Update** manually once and inspect the `hijri-check-report` artifact.
+4. A changed `hijri-calendar.json` triggers the normal Netlify deployment if the repository is connected to Netlify.
 
-## Important limitation
-The official Foundation website may change its page structure or publish a notice in a format the parser cannot read. This is expected to fail closed: no calendar date is changed, and the run report requests manual review. The first workflow run must be checked before relying on automated discovery. OCR output is not itself authority; it only assists extraction from an official notice.
+No Firebase configuration, Cloud Functions, API key, or paid service is required for this workflow.
