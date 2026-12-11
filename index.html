@@ -4765,7 +4765,7 @@
       font-size: clamp(11px, 1.5vw, 13px);
       font-weight: 700;
       line-height: 1.6;
-      white-space: normal;
+      white-space: nowrap;
       overflow: visible;
       text-align: start;
       direction: ltr;
@@ -7116,41 +7116,12 @@
       }
 
       // The selected source provides a civil Hijri date that rolls over at midnight Asia/Dhaka.
-      // Legacy sunset helper retained without use by the selected midnight-based source.
-      function hbChattogramSunsetUtc(year, month, day) {
-        const latitude = 22.3569, longitude = 91.7832;
-        const date = new Date(Date.UTC(year, month - 1, day));
-        const dayOfYear = Math.floor((date - Date.UTC(year, 0, 0)) / 86400000);
-        const longitudeHour = longitude / 15;
-        const t = dayOfYear + ((18 - longitudeHour) / 24);
-        const rad = Math.PI / 180;
-        const meanAnomaly = 0.9856 * t - 3.289;
-        let trueLongitude = meanAnomaly + 1.916 * Math.sin(meanAnomaly * rad) + 0.020 * Math.sin(2 * meanAnomaly * rad) + 282.634;
-        trueLongitude = ((trueLongitude % 360) + 360) % 360;
-        let rightAscension = Math.atan(0.91764 * Math.tan(trueLongitude * rad)) / rad;
-        rightAscension = ((rightAscension % 360) + 360) % 360;
-        rightAscension += Math.floor(trueLongitude / 90) * 90 - Math.floor(rightAscension / 90) * 90;
-        rightAscension /= 15;
-        const sinDeclination = 0.39782 * Math.sin(trueLongitude * rad);
-        const cosDeclination = Math.cos(Math.asin(sinDeclination));
-        const cosHourAngle = (Math.cos(90.833 * rad) - sinDeclination * Math.sin(latitude * rad)) / (cosDeclination * Math.cos(latitude * rad));
-        if (!Number.isFinite(cosHourAngle) || cosHourAngle < -1 || cosHourAngle > 1) return null;
-        const hourAngle = Math.acos(cosHourAngle) / rad / 15;
-        const localMeanTime = hourAngle + rightAscension - 0.06571 * t - 6.622;
-        let utcHours = localMeanTime - longitudeHour;
-        utcHours = ((utcHours % 24) + 24) % 24;
-        return Date.UTC(year, month - 1, day) + utcHours * 3600000;
-      }
-      function hbHijriEffectiveDate(now, zone) {
-        // Bangladesh's third-party page supplies a civil date, but HisabBari
-        // advances the displayed Islamic date after local Chattogram Maghrib.
+      function hbHijriCivilDate(now, zone) {
+        // Match the third-party source's Bangladesh civil-date rollover at midnight.
+        // Do not advance the Hijri date at Chattogram Maghrib.
         const parts = new Intl.DateTimeFormat('en-CA', { timeZone: zone, year: 'numeric', month: '2-digit', day: '2-digit' }).formatToParts(now);
         const get = type => Number(parts.find(part => part.type === type)?.value || 0);
-        const year = get('year'), month = get('month'), day = get('day');
-        const sunsetUtc = hbChattogramSunsetUtc(year, month, day);
-        const effective = new Date(Date.UTC(year, month - 1, day));
-        if (Number.isFinite(sunsetUtc) && now.getTime() >= sunsetUtc) effective.setUTCDate(effective.getUTCDate() + 1);
-        return effective;
+        return new Date(Date.UTC(get('year'), get('month') - 1, get('day')));
       }
       function hbUpdateHomeClock() {
         const now = new Date(), zone = 'Asia/Dhaka';
@@ -7166,7 +7137,7 @@
         const hijriDate = $('hbHomeHijriDate');
         if (hijriDate) {
           try {
-            const effectiveDate = hbHijriEffectiveDate(now, zone);
+            const effectiveDate = hbHijriCivilDate(now, zone);
             const sourceDate = hbOfficialHijriForDate(effectiveDate);
             if (!sourceDate) {
               hijriDate.textContent = 'হিজরি তারিখ পাওয়া যাচ্ছে না';
@@ -7174,10 +7145,10 @@
             } else {
               const dayText = new Intl.NumberFormat('bn-BD').format(sourceDate.day);
               const yearText = new Intl.NumberFormat('bn-BD').format(Number(sourceDate.hijriYear));
-              hijriDate.innerHTML = '<span class="hb-hijri-day-month">' + esc(dayText + ' ' + sourceDate.monthNameBn) + '</span><span class="hb-hijri-year">' + esc(yearText + ' হিজরি') + '</span>';
+              hijriDate.textContent = dayText + ' ' + sourceDate.monthNameBn + ' ' + yearText + ' হিজরি';
               hijriDate.setAttribute('lang', 'bn');
               hijriDate.setAttribute('dir', 'ltr');
-              hijriDate.title = 'সূত্র: The Islamic Information-এর বাংলাদেশ পৃষ্ঠা (তৃতীয় পক্ষ; সরকারি প্রকাশনা নয়)। চট্টগ্রামের স্থানীয় মাগরিবের পর হিজরি তারিখ পরিবর্তিত হয়।';
+              hijriDate.title = 'সূত্র: The Islamic Information-এর বাংলাদেশ পৃষ্ঠা (তৃতীয় পক্ষ; সরকারি প্রকাশনা নয়)। তারিখটি ওয়েবসাইটের বাংলাদেশ সময়ের ক্যালেন্ডার-দিন অনুসরণ করে।';
             }
           } catch (e) { hijriDate.textContent = ''; }
         }
