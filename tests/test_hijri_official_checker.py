@@ -51,9 +51,27 @@ class BangladeshHijriPageTests(unittest.TestCase):
         self.assertEqual(result["monthNumber"], 7)
         self.assertEqual(result["gregorianStartDate"], "2026-12-10")
 
+
+    def test_parses_jumada_al_akhirah_transliteration(self):
+        page = FIXTURE.replace("2 Rajab 1448 AH", "29 Jumādá al-ākhirah 1448 AH")
+        result = checker.parse_source_page(page, self.URL, date(2026, 12, 11))
+        self.assertEqual(result["monthNumber"], 6)
+        self.assertEqual(result["monthNameBn"], "জমাদিউস সানি")
+        self.assertEqual(result["gregorianStartDate"], "2026-11-13")
+
+    def test_accepts_source_page_one_day_behind(self):
+        page = FIXTURE.replace("Friday, December 11, 2026", "Thursday, December 10, 2026").replace("2 Rajab 1448 AH", "1 Rajab 1448 AH")
+        result = checker.parse_source_page(page, self.URL, date(2026, 12, 11))
+        self.assertEqual(result["gregorianStartDate"], "2026-12-10")
+        self.assertEqual(result["sourceDateLagDays"], 1)
+
+    def test_rejects_source_page_more_than_one_day_behind(self):
+        with self.assertRaisesRegex(ValueError, "only same-day or one-day-lagged"):
+            checker.parse_source_page(FIXTURE, self.URL, date(2026, 12, 13))
+
     def test_rejects_stale_gregorian_date(self):
-        with self.assertRaisesRegex(ValueError, "does not match today's"):
-            checker.parse_source_page(FIXTURE, self.URL, date(2026, 12, 12))
+        with self.assertRaisesRegex(ValueError, "only same-day or one-day-lagged"):
+            checker.parse_source_page(FIXTURE, self.URL, date(2026, 12, 13))
 
     def test_rejects_missing_live_hijri_date(self):
         bad = FIXTURE.replace("2 Rajab 1448 AH", "Date unavailable")
