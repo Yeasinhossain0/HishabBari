@@ -3,7 +3,7 @@
 
 Fail-closed behavior:
 - Only the exact Bangladesh Hijri-date page is accepted.
-- The page's Gregorian date must equal today's Asia/Dhaka date.
+- The page's Gregorian date must be today or at most one day behind in Asia/Dhaka.
 - The Hijri date must be explicitly present and valid.
 - A current Hijri day is converted to its month-start Gregorian date because
   HisabBari's existing UI consumes verified month-start entries.
@@ -13,6 +13,7 @@ Fail-closed behavior:
 from __future__ import annotations
 
 import hashlib
+import unicodedata
 import json
 import re
 import sys
@@ -47,7 +48,15 @@ HIJRI_MONTHS = {
     "rabi al-awwal": (3, "রবিউল আউয়াল"),
     "rabi al-thani": (4, "রবিউস সানি"),
     "jumada al-awwal": (5, "জমাদিউল আউয়াল"),
+    "jumada al-ula": (5, "জমাদিউল আউয়াল"),
+    "jumada i": (5, "জমাদিউল আউয়াল"),
     "jumada al-thani": (6, "জমাদিউস সানি"),
+    "jumada ath-thani": (6, "জমাদিউস সানি"),
+    "jumada al-akhirah": (6, "জমাদিউস সানি"),
+    "jumada al-akhira": (6, "জমাদিউস সানি"),
+    "jumada al-akhir": (6, "জমাদিউস সানি"),
+    "jumada ii": (6, "জমাদিউস সানি"),
+    "jumada ath thani": (6, "জমাদিউস সানি"),
     "rajab": (7, "রজব"),
     "shaban": (8, "শাবান"),
     "sha'ban": (8, "শাবান"),
@@ -115,10 +124,10 @@ def parse_source_page(html: str, source_url: str, expected_date: date) -> dict:
         r"(January|February|March|April|May|June|July|August|September|October|November|December)\s+"
         r"(\d{1,2}),\s*(20\d{2})\b", re.I
     )
+    # Accept common transliterations used by the source (including
+    # Jumada al-Akhirah / Jumada ath-Thani and diacritic variants).
     hijri_pattern = re.compile(
-        r"\b(\d{1,2})\s+(Muharram|Safar|Rabi al-Awwal|Rabi al-Thani|"
-        r"Jumada al-Awwal|Jumada al-Thani|Rajab|Sha['’]?ban|Shaban|Ramadan|Ramzan|"
-        r"Shawwal|Shawal|Dhul Qidah|Dhu al-Qi['’]?dah|Dhul Hijjah|Dhu al-Hijjah)\s+"
+        r"\b(\d{1,2})\s+([A-Za-zÀ-žʻʿ'’.-]+(?:\s+[A-Za-zÀ-žʻʿ'’.-]+){0,3})\s+"
         r"(13\d{2}|14\d{2}|15\d{2})\s+AH\b", re.I
     )
     greg = gregorian_pattern.search(section)
@@ -139,14 +148,20 @@ def parse_source_page(html: str, source_url: str, expected_date: date) -> dict:
     gregorian_date = date(int(greg_year), GREGORIAN_MONTHS[greg_month_name.lower()], int(greg_day))
     if gregorian_date.strftime("%A").lower() != weekday.lower():
         raise ValueError("Gregorian weekday does not match the parsed date")
-    if gregorian_date != expected_date:
+    source_lag_days = (expected_date - gregorian_date).days
+    # Some third-party/CDN copies update shortly after Bangladesh midnight.
+    # Permit at most one calendar day of lag; never accept future or older data.
+    if source_lag_days not in (0, 1):
         raise ValueError(
-            f"Source date {gregorian_date.isoformat()} does not match today's Asia/Dhaka date "
-            f"{expected_date.isoformat()}; refusing stale or future data"
+            f"Source date {gregorian_date.isoformat()} is not current (Asia/Dhaka today "
+            f"is {expected_date.isoformat()}); only same-day or one-day-lagged data is accepted"
         )
 
     hijri_day = int(hijri.group(1))
-    hijri_month_text = hijri.group(2).lower().replace("’", "'")
+    hijri_month_text = unicodedata.normalize("NFKD", hijri.group(2).lower())
+    hijri_month_text = "".join(ch for ch in hijri_month_text if not unicodedata.combining(ch))
+    hijri_month_text = hijri_month_text.replace("’", "'").replace("ʻ", "'").replace("ʿ", "'")
+    hijri_month_text = re.sub(r"\s+", " ", hijri_month_text).strip().strip(".,")
     hijri_year = int(hijri.group(3))
     month_info = HIJRI_MONTHS.get(hijri_month_text)
     if not month_info:
@@ -160,6 +175,8 @@ def parse_source_page(html: str, source_url: str, expected_date: date) -> dict:
     month_start = gregorian_date - timedelta(days=hijri_day - 1)
     return {
         "hijriYear": hijri_year,
+        "sourceGregorianDate": gregorian_date.isoformat(),
+        "sourceDateLagDays": source_lag_days,
         "monthNumber": month_number,
         "monthNameBn": month_name_bn,
         "gregorianStartDate": month_start.isoformat(),
