@@ -7,8 +7,31 @@
     "latitude": 22.3569,
     "longitude": 91.7832
   },
-  "updatedAt": null,
-  "status": "awaiting_third_party_source_date",
-  "verifiedMonths": [],
-  "decisionHistory": []
+  "updatedAt": "2026-12-11T14:25:42Z",
+  "status": "third_party_source_data_available",
+  "verifiedMonths": [
+    {
+      "hijriYear": 1448,
+      "monthNumber": 7,
+      "monthNameBn": "রজব",
+      "gregorianStartDate": "2026-12-10",
+      "sourceUrl": "https://theislamicinformation.com/islamic-date-today/bangladesh/",
+      "sourceSha256": "d44d9b600a1f056b33fe2cef909214fddadd0ed13a47b1805931fcd951fbcb6b",
+      "verifiedAt": "2026-12-11T14:25:42Z",
+      "status": "source_validated",
+      "verificationMethod": "third_party_bangladesh_live_hijri_page"
+    }
+  ],
+  "decisionHistory": [
+    {
+      "event": "new_month_from_third_party_source",
+      "hijriYear": 1448,
+      "monthNumber": 7,
+      "oldGregorianStartDate": null,
+      "newGregorianStartDate": "2026-12-10",
+      "sourceUrl": "https://theislamicinformation.com/islamic-date-today/bangladesh/",
+      "sourceSha256": "d44d9b600a1f056b33fe2cef909214fddadd0ed13a47b1805931fcd951fbcb6b",
+      "verifiedAt": "2026-12-11T14:25:42Z"
+    }
+  ]
 }
