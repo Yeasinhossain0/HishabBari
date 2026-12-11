@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "authority": "Islamic Foundation Bangladesh / National Moon Sighting Committee",
+  "authority": "The Islamic Information Bangladesh page (third-party source; not an official government source)",
   "timezone": "Asia/Dhaka",
   "location": {
     "name": "Chattogram",
@@ -8,7 +8,7 @@
     "longitude": 91.7832
   },
   "updatedAt": null,
-  "status": "awaiting_verified_official_notice",
+  "status": "awaiting_third_party_source_date",
   "verifiedMonths": [],
   "decisionHistory": []
 }
