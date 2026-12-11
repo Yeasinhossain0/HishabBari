@@ -34,11 +34,11 @@ jobs:
           sudo apt-get install -y ca-certificates tesseract-ocr tesseract-ocr-ben
           sudo update-ca-certificates
 
-      - name: Install checker dependencies
-        run: python -m pip install -r requirements-hijri.txt
-      -       - name: Diagnose SSL certificate verification
+     
+      - name: Diagnose SSL certificate verification
+        continue-on-error: true
         run: |
-          echo "=== CURL / SYSTEM CA TEST ==="
+          echo "=== CURL SYSTEM CA TEST ==="
           curl -Iv --max-time 20 https://islamicfoundation.gov.bd/ 2>&1 || true
 
           echo "=== PYTHON DEFAULT CA TEST ==="
@@ -46,6 +46,7 @@ jobs:
 
           echo "=== PYTHON SYSTEM CA TEST ==="
           REQUESTS_CA_BUNDLE=/etc/ssl/certs/ca-certificates.crt python -c "import requests; print(requests.get('https://islamicfoundation.gov.bd/', timeout=20).status_code)" || true
+
       - name: Check official Islamic Foundation notices
         run: python scripts/hijri_official_checker.py
 
